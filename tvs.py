@@ -194,8 +194,8 @@ class ConsDB:
 class EFD:
     """Class to query EFD.
 
-    Uses lsst.efd.client.EFDClient if available, otherwise falls back to
-    using the REST API.
+    Queries the InfluxDB REST API directly, using credentials discovered
+    from the repertoire service on the RSP server.
 
     Parameters
     ----------
@@ -210,106 +210,87 @@ class EFD:
             site = "usdf_efd"
         else:
             site = "summit_efd"
-        try:
-            from lsst.summit.utils.efdUtils import getMostRecentRowWithDataBefore
-            from lsst_efd_client import EfdClient
-
-            self.client = EfdClient(site)
-        except ImportError:
-            self.client = None
-            # An empty token yields a malformed header and an opaque 400.
-            if not token:
-                raise AuthError(
-                    "EFD credential discovery requires an RSP token, but none "
-                    f"was found. Check {DEFAULT_RSP_TOKEN_PATH} or pass "
-                    "--rsp-token."
-                )
-            creds_service = f"{server}/repertoire/discovery/influxdb"
-            response = requests.get(
-                creds_service,
-                headers={"Authorization": f"Bearer {token}"},
-                timeout=DEFAULT_HTTP_TIMEOUT,
+        # An empty token yields a malformed header and an opaque 400.
+        if not token:
+            raise AuthError(
+                "EFD credential discovery requires an RSP token, but none "
+                f"was found. Check {DEFAULT_RSP_TOKEN_PATH} or pass "
+                "--rsp-token."
             )
-            _check_response(
-                response,
-                "EFD credential discovery",
-                "The RSP token was rejected; it may be expired, or for a "
-                "different site (tokens are site-specific).",
+        creds_service = f"{server}/repertoire/discovery/influxdb"
+        response = requests.get(
+            creds_service,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=DEFAULT_HTTP_TIMEOUT,
+        )
+        _check_response(
+            response,
+            "EFD credential discovery",
+            "The RSP token was rejected; it may be expired, or for a "
+            "different site (tokens are site-specific).",
+        )
+        all_creds = response.json()
+        if site not in all_creds:
+            raise RuntimeError(
+                f"No EFD credentials for {site!r} at {creds_service}; "
+                f"repertoire offered: {', '.join(sorted(all_creds))}"
             )
-            all_creds = response.json()
-            if site not in all_creds:
-                raise RuntimeError(
-                    f"No EFD credentials for {site!r} at {creds_service}; "
-                    f"repertoire offered: {', '.join(sorted(all_creds))}"
-                )
-            efd_creds = all_creds[site]
-            self.auth = efd_creds["username"], efd_creds["password"]
-            self.url = efd_creds["url"].rstrip("/") + "/query"
-            self.database = efd_creds["database"]
+        efd_creds = all_creds[site]
+        self.auth = efd_creds["username"], efd_creds["password"]
+        self.url = efd_creds["url"].rstrip("/") + "/query"
+        self.database = efd_creds["database"]
 
     def get_most_recent_row_before(self, topic, time):
-        if self.client is not None:
-            from aiohttp.client_exceptions import ServerDisconnectedError
-            from lsst.summit.utils.efdUtils import getMostRecentRowWithDataBefore
+        import pandas as pd
 
+        # Stealing from summit_utils and rubin_nights
+        earliest = Time("2019-01-01")
+        if time < earliest:
+            raise ValueError(f"Time {time} is before EFD start time.")
+        earliest = max(earliest, time - 5 * u.min)
+        query = f'select * from "{topic}" '
+        query += f"where time > '{earliest.isot}Z' and time <= '{time.isot}Z'"
+        params = {"db": self.database, "q": query}
+        while True:
             try:
-                out = getMostRecentRowWithDataBefore(
-                    self.client, topic, timeToLookBefore=time, maxSearchNMinutes=5
+                response = requests.get(
+                    self.url,
+                    auth=self.auth,
+                    params=params,
+                    timeout=DEFAULT_HTTP_TIMEOUT,
                 )
-            except ServerDisconnectedError:
-                raise ValueError()
-            return out
-        else:
-            import pandas as pd
+            except requests.exceptions.RequestException as e:
+                # Transient: connection reset, timeout, DNS blip, etc.
+                print(f"Waiting for EFD ({type(e).__name__})...")
+                sleep(1.0)
+                continue
+            _check_response(
+                response,
+                "EFD query",
+                "The InfluxDB credentials from repertoire were rejected, "
+                "or the database is not authorized for them.",
+            )
+            try:
+                payload = response.json()
+            except ValueError:
+                print("Waiting for EFD...")
+                sleep(1.0)
+                continue
+            break
 
-            # Stealing from summit_utils and rubin_nights
-            earliest = Time("2019-01-01")
-            if time < earliest:
-                raise ValueError(f"Time {time} is before EFD start time.")
-            earliest = max(earliest, time - 5 * u.min)
-            query = f'select * from "{topic}" '
-            query += f"where time > '{earliest.isot}Z' and time <= '{time.isot}Z'"
-            params = {"db": self.database, "q": query}
-            while True:
-                try:
-                    response = requests.get(
-                        self.url,
-                        auth=self.auth,
-                        params=params,
-                        timeout=DEFAULT_HTTP_TIMEOUT,
-                    )
-                except requests.exceptions.RequestException as e:
-                    # Transient: connection reset, timeout, DNS blip, etc.
-                    print(f"Waiting for EFD ({type(e).__name__})...")
-                    sleep(1.0)
-                    continue
-                _check_response(
-                    response,
-                    "EFD query",
-                    "The InfluxDB credentials from repertoire were rejected, "
-                    "or the database is not authorized for them.",
-                )
-                try:
-                    payload = response.json()
-                except ValueError:
-                    print("Waiting for EFD...")
-                    sleep(1.0)
-                    continue
-                break
-
-            if "results" not in payload:
-                raise RuntimeError(
-                    f"Unexpected EFD response for topic {topic}: {payload}"
-                )
-            statement = payload["results"][0]
-            if "series" not in statement:
-                raise ValueError(f"No data found for topic {topic} at time {time}.")
-            series = statement["series"][0]
-            result = pd.DataFrame(series.get("values", []), columns=series["columns"])
-            if "time" in result:
-                result = result.set_index(pd.to_datetime(result["time"]))
-                result = result.drop("time", axis=1)
-            return result.iloc[-1]
+        if "results" not in payload:
+            raise RuntimeError(
+                f"Unexpected EFD response for topic {topic}: {payload}"
+            )
+        statement = payload["results"][0]
+        if "series" not in statement:
+            raise ValueError(f"No data found for topic {topic} at time {time}.")
+        series = statement["series"][0]
+        result = pd.DataFrame(series.get("values", []), columns=series["columns"])
+        if "time" in result:
+            result = result.set_index(pd.to_datetime(result["time"]))
+            result = result.drop("time", axis=1)
+        return result.iloc[-1]
 
 
 def parallactic_angle(coord, time):
