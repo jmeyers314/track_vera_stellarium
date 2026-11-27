@@ -23,6 +23,7 @@ CAMERA_CHOICES = ["LSSTCam", "ComCam", "LATISS"]
 DEFAULT_RSP_SERVER = "https://usdf-rsp.slac.stanford.edu"
 DEFAULT_RSP_TOKEN_PATH = "~/.lsst/rsp_token"
 DEFAULT_EFD_CLIENT = "usdf_efd"
+DEFAULT_HTTP_TIMEOUT = 60.0
 # Using Stellarium values for Cerro Pachón
 RUBIN_OBSERVATORY = EarthLocation(
     lat=Angle("-30d14m27.00s"),
@@ -71,6 +72,62 @@ def get_access_token(tokenfile: str | Path | None = None) -> str:
     return token
 
 
+class AuthError(Exception):
+    """Raised when an RSP token or InfluxDB credential is rejected.
+    """
+
+
+def _check_response(response, what, hint=""):
+    """Raise a helpful error if an HTTP response indicates failure.
+
+    Parameters
+    ----------
+    response : `requests.Response`
+        Response to check.
+    what : `str`
+        Short description of the request, used in the error message.
+    hint : `str`
+        Extra guidance appended to an authentication failure message.
+
+    Raises
+    ------
+    AuthError
+        If the response status is 401 or 403.
+    RuntimeError
+        If the response is unsuccessful for any other reason.
+    """
+    if response.ok:
+        return
+
+    # Strip the query string; it is noisy and can be very long.
+    where = response.url.split("?")[0]
+
+    # Prefer the service's own error text over the raw body.  InfluxDB uses
+    # "error"; the ConsDB FastAPI uses "message".
+    detail = ""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        detail = body.get("error") or body.get("message") or ""
+    if not detail:
+        # Fall back to the raw body, whitespace-collapsed and truncated.
+        detail = " ".join(response.text.split())[:200]
+
+    if response.status_code in (401, 403):
+        message = f"{what} was refused ({response.status_code}) by {where}."
+        if hint:
+            message += f" {hint}"
+        if detail:
+            message += f" Server said: {detail}"
+        raise AuthError(message)
+    message = f"{what} failed: HTTP {response.status_code} from {where}"
+    if detail:
+        message += f" -- {detail}"
+    raise RuntimeError(message)
+
+
 class ConsDB:
     """Class to query ConsDB.
 
@@ -112,16 +169,32 @@ class ConsDB:
         if self.client is not None:
             return self.client.query(query)
         else:
+            # An empty token yields a malformed header and an opaque 400.
+            if not self.token:
+                raise AuthError(
+                    "ConsDB query requires an RSP token, but none was found. "
+                    f"Check {DEFAULT_RSP_TOKEN_PATH} or pass --rsp-token."
+                )
             headers = {"Authorization": f"Bearer {self.token}"}
             params = {
                 "query": query,
             }
             response = requests.post(
-                self.server + "/consdb/query", headers=headers, json=params
+                self.server + "/consdb/query",
+                headers=headers,
+                json=params,
+                timeout=DEFAULT_HTTP_TIMEOUT,
             )
-            columns = response.json()["columns"]
-            data = response.json()["data"]
-            table = Table(names=columns, data=np.array(data))
+            _check_response(
+                response,
+                "ConsDB query",
+                "The RSP token was rejected; it may be expired, or for a "
+                "different site (tokens are site-specific).",
+            )
+            payload = response.json()
+            table = Table(
+                names=payload["columns"], data=np.array(payload["data"])
+            )
             return table
 
 
@@ -151,10 +224,32 @@ class EFD:
             self.client = EfdClient(site)
         except ImportError:
             self.client = None
+            # An empty token yields a malformed header and an opaque 400.
+            if not token:
+                raise AuthError(
+                    "EFD credential discovery requires an RSP token, but none "
+                    f"was found. Check {DEFAULT_RSP_TOKEN_PATH} or pass "
+                    "--rsp-token."
+                )
             creds_service = f"{server}/repertoire/discovery/influxdb"
-            efd_creds = requests.get(
-                creds_service, headers={"Authorization": f"Bearer {token}"}
-            ).json()[site]
+            response = requests.get(
+                creds_service,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=DEFAULT_HTTP_TIMEOUT,
+            )
+            _check_response(
+                response,
+                "EFD credential discovery",
+                "The RSP token was rejected; it may be expired, or for a "
+                "different site (tokens are site-specific).",
+            )
+            all_creds = response.json()
+            if site not in all_creds:
+                raise RuntimeError(
+                    f"No EFD credentials for {site!r} at {creds_service}; "
+                    f"repertoire offered: {', '.join(sorted(all_creds))}"
+                )
+            efd_creds = all_creds[site]
             self.auth = efd_creds["username"], efd_creds["password"]
             self.url = efd_creds["url"].rstrip("/") + "/query"
             self.database = efd_creds["database"]
@@ -185,16 +280,35 @@ class EFD:
             while True:
                 try:
                     response = requests.get(
-                        self.url, auth=self.auth, params=params
-                    ).json()
+                        self.url,
+                        auth=self.auth,
+                        params=params,
+                        timeout=DEFAULT_HTTP_TIMEOUT,
+                    )
+                except requests.exceptions.RequestException as e:
+                    # Transient: connection reset, timeout, DNS blip, etc.
+                    print(f"Waiting for EFD ({type(e).__name__})...")
+                    sleep(1.0)
+                    continue
+                _check_response(
+                    response,
+                    "EFD query",
+                    "The InfluxDB credentials from repertoire were rejected, "
+                    "or the database is not authorized for them.",
+                )
+                try:
+                    payload = response.json()
                 except ValueError:
                     print("Waiting for EFD...")
                     sleep(1.0)
                     continue
-                else:
-                    break
+                break
 
-            statement = response["results"][0]
+            if "results" not in payload:
+                raise RuntimeError(
+                    f"Unexpected EFD response for topic {topic}: {payload}"
+                )
+            statement = payload["results"][0]
             if "series" not in statement:
                 raise ValueError(f"No data found for topic {topic} at time {time}.")
             series = statement["series"][0]
