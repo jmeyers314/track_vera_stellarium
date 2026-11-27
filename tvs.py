@@ -124,8 +124,7 @@ def _check_response(response, what, hint=""):
 class ConsDB:
     """Class to query ConsDB.
 
-    Uses the ConsDbClient if available, otherwise falls back to
-    using the REST API.
+    Queries the ConsDB REST API directly.
 
     Parameters
     ----------
@@ -138,13 +137,6 @@ class ConsDB:
     def __init__(self, server, token):
         self.server = server
         self.token = token
-        try:
-            from lsst.summit.utils import ConsDbClient
-
-            server = server.replace("https://", f"https://user:{token}@") + "/consdb"
-            self.client = ConsDbClient(server)
-        except ImportError:
-            self.client = None
 
     def query(self, query):
         """Query ConsDB.
@@ -159,36 +151,31 @@ class ConsDB:
         astropy.table.Table
             Table with results of query.
         """
-        if self.client is not None:
-            return self.client.query(query)
-        else:
-            # An empty token yields a malformed header and an opaque 400.
-            if not self.token:
-                raise AuthError(
-                    "ConsDB query requires an RSP token, but none was found. "
-                    f"Check {DEFAULT_RSP_TOKEN_PATH} or pass --rsp-token."
-                )
-            headers = {"Authorization": f"Bearer {self.token}"}
-            params = {
-                "query": query,
-            }
-            response = requests.post(
-                self.server + "/consdb/query",
-                headers=headers,
-                json=params,
-                timeout=DEFAULT_HTTP_TIMEOUT,
+        # An empty token yields a malformed header and an opaque 400.
+        if not self.token:
+            raise AuthError(
+                "ConsDB query requires an RSP token, but none was found. "
+                f"Check {DEFAULT_RSP_TOKEN_PATH} or pass --rsp-token."
             )
-            _check_response(
-                response,
-                "ConsDB query",
-                "The RSP token was rejected; it may be expired, or for a "
-                "different site (tokens are site-specific).",
-            )
-            payload = response.json()
-            table = Table(
-                names=payload["columns"], data=np.array(payload["data"])
-            )
-            return table
+        headers = {"Authorization": f"Bearer {self.token}"}
+        params = {
+            "query": query,
+        }
+        response = requests.post(
+            self.server + "/consdb/query",
+            headers=headers,
+            json=params,
+            timeout=DEFAULT_HTTP_TIMEOUT,
+        )
+        _check_response(
+            response,
+            "ConsDB query",
+            "The RSP token was rejected; it may be expired, or for a "
+            "different site (tokens are site-specific).",
+        )
+        payload = response.json()
+        table = Table(names=payload["columns"], data=np.array(payload["data"]))
+        return table
 
 
 class EFD:
