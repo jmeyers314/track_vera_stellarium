@@ -6,7 +6,7 @@ Script for using the *Mosaic Camera* Stellarium plugin with Vera C. Rubin Observ
 Mosaic Camera Plugin
 ====================
 
-To get the plugin, you will need a recent version of [Stellarium](https://stellarium.org/).  Until Version 25.2 is released in Summer 2025, that means downloading a [weekly snapshot](https://github.com/Stellarium/stellarium-data/releases/tag/weekly-snapshot).
+To get the plugin, you will need [Stellarium](https://stellarium.org/) version 25.2 or newer.
 
 To enable the Mosaic Camera plugin, first load the Configurations window (F2 by default), and locate the Plugins tab.  Scroll down to Mosaic Camera and check the "Load at startup" box.  Restart Stellarium.
 
@@ -22,12 +22,12 @@ The Mosaic Camera plugin is also controllable over an http connection, which is 
 - slew to a target by name
 - slew to a specific past visit (requires access to the Rubin Consolidated Database)
 - replay a past night's observations (requires access to the Rubin Consolidated Database)
-- follow the Rubin (and LATISS) cameras in real time (accesses the Rubin Engineering Facilities Database)
+- follow the Rubin (and LATISS) cameras in real time (requires access to the Rubin Engineering Facilities Database)
 - display detailed status of the current camera overlay
 
 Note that for these functions to work optimally, you should set your Stellarium location to Cerro Pachón (Use F6).
 
-All functions require `click` and `astropy`.  Additionally, you'll need `astroquery` to slew to a target by name.  If you have the LSST Science Pipelines `summit_utils` package available, that'll be used to access the Rubin Consolidated Database (but I've added a rudimentary fallback if this is unavailable.)  Similarly, if `lsst_efd_client` is available, that'll be used to access the Rubin Engineering Facilities Database, but a rudimentary fallback also exists.
+All functions require `click`, `astropy`, `numpy`, and `requests`.  Additionally, you'll need `astroquery` to slew to a target by name.  Both the Rubin Consolidated Database and the Rubin Engineering Facilities Database are accessed through their REST APIs directly, so no LSST Science Pipelines packages are required; tvs.py imports nothing from `lsst.*` and behaves the same whether or not you have the Science Pipelines environment set up.
 
 There's no installation.  The script is self-contained.  You can either call it with python a la `python tvs.py ...` or add your own [shebang](https://en.wikipedia.org/wiki/Shebang_(Unix)) to the beginning and just use `tvs.py ...`.
 
@@ -113,7 +113,9 @@ python tvs.py visit
 -------------------
 The `visit` subcommand will look up a past visit in the Rubin Consolidated Database (ConsDB).  It will attempt to infer the correct camera based on the visit number, but you can also explicitly set one of ComCam, LSSTCam, or LATISS.
 
-To access ConsDB, you must have a Rubin Science Platform security token.  (See https://nb.lsst.io/environment/tokens.html#using-a-token-outside-the-science-platform).  tvs.py will look for a token at `~/.lsst/rsp_token` by default, but you can specify a path explicitly with `--rsp-token`.
+To access ConsDB, you must have a Rubin Science Platform security token.  (See https://rsp.lsst.io/guides/auth/creating-user-tokens.html).  The `read:image`, `read:tap`, and `read:sasquatch` scopes cover everything tvs.py needs.  tvs.py will look for a token at `~/.lsst/rsp_token` by default, but you can specify a path explicitly with `--rsp-token`.
+
+Note that tokens are site-specific.  A token created at `usdf-rsp.slac.stanford.edu` will not work against `usdf-rsp-dev.slac.stanford.edu`, the summit, or the base, and the failure is an ordinary 401 that looks exactly like an expired token.  Use `--rsp-server` to choose the site, and make sure the token you pass with `--rsp-token` was issued there.
 
 Some examples:
 
@@ -149,7 +151,7 @@ Replay last two nights of ComCam:
 
 python tvs.py follow
 --------------------
-The `follow` subcommand polls the Rubin Engineering Facilities Database (EFD) for the most recent pointing and rotation of either LSSTCam or LATISS to use to update the stellarium mosaic overlays.  The EFD is currently world public (though that may change) so no special credentials are required.  Example:
+The `follow` subcommand polls the Rubin Engineering Facilities Database (EFD) for the most recent pointing and rotation of either LSSTCam or LATISS to use to update the stellarium mosaic overlays.  Like `visit` and `replay`, this requires a Rubin Science Platform token (see above); it defaults to `~/.lsst/rsp_token` and can be overridden with `--rsp-token`, and the site can be chosen with `--rsp-server`.  Example:
 
 `python tvs.py follow`
 
