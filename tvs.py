@@ -39,32 +39,25 @@ def get_access_token(tokenfile: str | Path | None = None) -> str:
     Parameters
     ----------
     tokenfile : `str`, `Path`, or None
-        Path to token file.
-        Default None will fall back to environment variable,
-        ACCESS_TOKEN and then try lsst.rsp.get_access_token().
+        Path to token file.  Default None reads DEFAULT_RSP_TOKEN_PATH.
+        If that file does not exist, fall back to the ACCESS_TOKEN
+        environment variable.
 
     Returns
     -------
     token : `str`
-        Token value.
+        Token value, or the empty string if no token was found.
     """
     token = None
-    try:
-        # Try using lsst-rsp first
-        import lsst.rsp.get_access_token as rsp_get_access_token
-
-        token = rsp_get_access_token(tokenfile=tokenfile)
-    except ImportError:
-        # No lsst-rsp available
-        token_path = (
-            Path(tokenfile) if tokenfile is not None else Path(DEFAULT_RSP_TOKEN_PATH)
-        ).expanduser()
-        if token_path.exists():
-            with open(token_path, "r") as f:
-                token = f.read().strip()
-        if token is None:
-            # Try using environment variable
-            token = os.environ.get("ACCESS_TOKEN", None)
+    token_path = (
+        Path(tokenfile) if tokenfile is not None else Path(DEFAULT_RSP_TOKEN_PATH)
+    ).expanduser()
+    if token_path.exists():
+        with open(token_path, "r") as f:
+            token = f.read().strip()
+    if token is None:
+        # Try using environment variable
+        token = os.environ.get("ACCESS_TOKEN", None)
 
     if token is None:
         print("No RSP token available.")
