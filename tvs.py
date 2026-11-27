@@ -20,7 +20,15 @@ except ImportError:
 
 DEFAULT_STELLARIUM_URL = "http://localhost:8090"
 CAMERA_CHOICES = ["LSSTCam", "ComCam", "LATISS"]
-DEFAULT_RSP_SERVER = "https://usdf-rsp.slac.stanford.edu"
+# Known RSP sites.  --rsp-server takes one of these aliases or a full URL.
+RSP_SERVERS = {
+    "usdf": "https://usdf-rsp.slac.stanford.edu",
+    "usdf-dev": "https://usdf-rsp-dev.slac.stanford.edu",
+    "usdf-int": "https://usdf-rsp-int.slac.stanford.edu",
+    "summit": "https://summit-lsp.lsst.codes",
+    "base": "https://base-lsp.lsst.codes",
+}
+DEFAULT_RSP_SERVER = "usdf"
 DEFAULT_RSP_TOKEN_PATH = "~/.lsst/rsp_token"
 DEFAULT_EFD_CLIENT = "usdf_efd"
 DEFAULT_HTTP_TIMEOUT = 60.0
@@ -30,6 +38,21 @@ RUBIN_OBSERVATORY = EarthLocation(
     lon=Angle("-70d44m11.99s"),
     height=2722 * u.m,
 )
+
+
+def _resolve_rsp_server(ctx, param, value):
+    """click callback expanding a site alias into its RSP base URL.
+
+    A value that already looks like a URL is passed through unchanged.
+    """
+    if value in RSP_SERVERS:
+        return RSP_SERVERS[value]
+    if "://" not in value:
+        raise click.BadParameter(
+            f"{value!r} is not a known site.  Use one of "
+            f"{', '.join(RSP_SERVERS)}, or give a full URL."
+        )
+    return value
 
 
 # Cribbing some items from https://github.com/lsst-sims/rubin_nights
@@ -980,8 +1003,12 @@ def target(ctx, name, rot, time, timeformat, camera, horizon, no_follow):
 @click.option(
     "--rsp-server",
     type=str,
-    help=f"RSP server URL. [default: {DEFAULT_RSP_SERVER}]",
+    help=(
+        f"RSP site ({', '.join(RSP_SERVERS)}) or a server URL. "
+        f"[default: {DEFAULT_RSP_SERVER}]"
+    ),
     default=DEFAULT_RSP_SERVER,
+    callback=_resolve_rsp_server,
 )
 @click.option(
     "--no-follow",
@@ -1095,8 +1122,12 @@ def visit(ctx, visit, camera, rsp_token, rsp_server, no_follow, rot_offset):
 @click.option(
     "--rsp-server",
     type=str,
-    help=f"RSP server URL. [default: {DEFAULT_RSP_SERVER}]",
+    help=(
+        f"RSP site ({', '.join(RSP_SERVERS)}) or a server URL. "
+        f"[default: {DEFAULT_RSP_SERVER}]"
+    ),
     default=DEFAULT_RSP_SERVER,
+    callback=_resolve_rsp_server,
 )
 @click.option(
     "--no-follow",
@@ -1266,8 +1297,12 @@ def query_efd_retry(efd, topic, time):
 @click.option(
     "--rsp-server",
     type=str,
-    help=f"RSP server URL. [default: {DEFAULT_RSP_SERVER}]",
+    help=(
+        f"RSP site ({', '.join(RSP_SERVERS)}) or a server URL. "
+        f"[default: {DEFAULT_RSP_SERVER}]"
+    ),
     default=DEFAULT_RSP_SERVER,
+    callback=_resolve_rsp_server,
 )
 @click.option(
     "--delay",
@@ -1346,8 +1381,12 @@ def status(ctx, camera):
 @click.option(
     "--rsp-server",
     type=str,
-    help=f"RSP server URL. [default: {DEFAULT_RSP_SERVER}]",
+    help=(
+        f"RSP site ({', '.join(RSP_SERVERS)}) or a server URL. "
+        f"[default: {DEFAULT_RSP_SERVER}]"
+    ),
     default=DEFAULT_RSP_SERVER,
+    callback=_resolve_rsp_server,
 )
 @click.option(
     "--delay",
