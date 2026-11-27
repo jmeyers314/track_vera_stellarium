@@ -228,8 +228,6 @@ class EFD:
         self.database = efd_creds["database"]
 
     def get_most_recent_row_before(self, topic, time):
-        import pandas as pd
-
         # Stealing from summit_utils and rubin_nights
         earliest = Time("2019-01-01")
         if time < earliest:
@@ -273,11 +271,11 @@ class EFD:
         if "series" not in statement:
             raise ValueError(f"No data found for topic {topic} at time {time}.")
         series = statement["series"][0]
-        result = pd.DataFrame(series.get("values", []), columns=series["columns"])
-        if "time" in result:
-            result = result.set_index(pd.to_datetime(result["time"]))
-            result = result.drop("time", axis=1)
-        return result.iloc[-1]
+        values = series.get("values", [])
+        if not values:
+            raise ValueError(f"No data found for topic {topic} at time {time}.")
+        result = Table(rows=values, names=series["columns"])
+        return result[-1]
 
 
 def parallactic_angle(coord, time):
