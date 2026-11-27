@@ -112,12 +112,12 @@ class ConsDB:
         if self.client is not None:
             return self.client.query(query)
         else:
-            auth = "user", self.token
+            headers = {"Authorization": f"Bearer {self.token}"}
             params = {
                 "query": query,
             }
             response = requests.post(
-                self.server + "/consdb/query", auth=auth, json=params
+                self.server + "/consdb/query", headers=headers, json=params
             )
             columns = response.json()["columns"]
             data = response.json()["data"]
@@ -134,10 +134,12 @@ class EFD:
     Parameters
     ----------
     server : str
-        EFD server URL.
+        RSP server URL.
+    token : str
+        RSP access token.
     """
 
-    def __init__(self, server):
+    def __init__(self, server, token):
         if "usdf" in server:
             site = "usdf_efd"
         else:
@@ -149,10 +151,13 @@ class EFD:
             self.client = EfdClient(site)
         except ImportError:
             self.client = None
-            creds_service = f"https://roundtable.lsst.codes/segwarides/creds/{site}"
-            efd_creds = requests.get(creds_service).json()
+            creds_service = f"{server}/repertoire/discovery/influxdb"
+            efd_creds = requests.get(
+                creds_service, headers={"Authorization": f"Bearer {token}"}
+            ).json()[site]
             self.auth = efd_creds["username"], efd_creds["password"]
-            self.url = f"https://{efd_creds['host']}{efd_creds['path']}query"
+            self.url = efd_creds["url"].rstrip("/") + "/query"
+            self.database = efd_creds["database"]
 
     def get_most_recent_row_before(self, topic, time):
         if self.client is not None:
@@ -176,7 +181,7 @@ class EFD:
             earliest = max(earliest, time - 5 * u.min)
             query = f'select * from "{topic}" '
             query += f"where time > '{earliest.isot}Z' and time <= '{time.isot}Z'"
-            params = {"db": "efd", "q": query}
+            params = {"db": self.database, "q": query}
             while True:
                 try:
                     response = requests.get(
@@ -1203,6 +1208,12 @@ def query_efd_retry(efd, topic, time):
     metavar="CAMERA",
 )
 @click.option(
+    "--rsp-token",
+    type=str,
+    help=f"Path to RSP token file. [default: {DEFAULT_RSP_TOKEN_PATH}]",
+    default=DEFAULT_RSP_TOKEN_PATH,
+)
+@click.option(
     "--rsp-server",
     type=str,
     help=f"RSP server URL. [default: {DEFAULT_RSP_SERVER}]",
@@ -1220,7 +1231,7 @@ def query_efd_retry(efd, topic, time):
     help="Do not follow the replay with a Stellarium view change.",
 )
 @click.pass_context
-def follow(ctx, camera, rsp_server, delay, no_follow):
+def follow(ctx, camera, rsp_token, rsp_server, delay, no_follow):
     """Follow camera pointing in real time with Stellarium.
 
     CAMERA is the camera to follow (LSSTCam, ComCam, or LATISS).
@@ -1230,7 +1241,8 @@ def follow(ctx, camera, rsp_server, delay, no_follow):
     """
     api_url = ctx.obj["URL"]
 
-    efd = EFD(rsp_server)
+    token = get_access_token(rsp_token)
+    efd = EFD(rsp_server, token)
 
     if camera in ["ComCam", "LSSTCam"]:
         topic = "lsst.sal.MTPtg.mountStatus"
@@ -1276,6 +1288,12 @@ def status(ctx, camera):
 
 @cli.command()
 @click.option(
+    "--rsp-token",
+    type=str,
+    help=f"Path to RSP token file. [default: {DEFAULT_RSP_TOKEN_PATH}]",
+    default=DEFAULT_RSP_TOKEN_PATH,
+)
+@click.option(
     "--rsp-server",
     type=str,
     help=f"RSP server URL. [default: {DEFAULT_RSP_SERVER}]",
@@ -1288,11 +1306,12 @@ def status(ctx, camera):
     default=5.0,
 )
 @click.pass_context
-def dome(ctx, rsp_server, delay):
+def dome(ctx, rsp_token, rsp_server, delay):
     """Follow the dome in Stellarium."""
     api_url = ctx.obj["URL"]
 
-    efd = EFD(DEFAULT_RSP_SERVER)
+    token = get_access_token(rsp_token)
+    efd = EFD(rsp_server, token)
 
     topic = "lsst.sal.MTDome.azimuth"
     while True:
