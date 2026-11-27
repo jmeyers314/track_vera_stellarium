@@ -7,7 +7,7 @@ import click
 import numpy as np
 import requests
 from astropy.coordinates import ICRS, AltAz, Angle, EarthLocation, SkyCoord
-from astropy.table import QTable, Table
+from astropy.table import Table
 from astropy.time import Time
 
 try:
@@ -135,6 +135,12 @@ class ConsDB:
     """
 
     def __init__(self, server, token):
+        # An empty token yields a malformed header and an opaque 400.
+        if not token:
+            raise AuthError(
+                "ConsDB access requires an RSP token, but none was found. "
+                f"Check {DEFAULT_RSP_TOKEN_PATH} or pass --rsp-token."
+            )
         self.server = server
         self.token = token
 
@@ -151,12 +157,6 @@ class ConsDB:
         astropy.table.Table
             Table with results of query.
         """
-        # An empty token yields a malformed header and an opaque 400.
-        if not self.token:
-            raise AuthError(
-                "ConsDB query requires an RSP token, but none was found. "
-                f"Check {DEFAULT_RSP_TOKEN_PATH} or pass --rsp-token."
-            )
         headers = {"Authorization": f"Bearer {self.token}"}
         params = {
             "query": query,
@@ -974,11 +974,6 @@ def target(ctx, name, rot, time, timeformat, camera, horizon, no_follow):
     default=None,
 )
 @click.option(
-    "--force_consdb",
-    is_flag=True,
-    help="Force use of ConsDB for coordinates.",
-)
-@click.option(
     "--rsp-token",
     type=str,
     help=f"Path to RSP token file. [default: {DEFAULT_RSP_TOKEN_PATH}]",
@@ -1002,9 +997,7 @@ def target(ctx, name, rot, time, timeformat, camera, horizon, no_follow):
     default=None,
 )
 @click.pass_context
-def visit(
-    ctx, visit, camera, force_consdb, rsp_token, rsp_server, no_follow, rot_offset
-):
+def visit(ctx, visit, camera, rsp_token, rsp_server, no_follow, rot_offset):
     """Slew to match given visit ID.
 
     VISIT is the visit ID to slew to.
@@ -1057,35 +1050,19 @@ def visit(
             rot_offset = Angle("0d")
     rot_offset = parse_angle(rot_offset, unit=u.deg)
 
-    ra = None
-    if not force_consdb:
-        try:
-            table = QTable.read("visits.ecsv")
-        except FileNotFoundError:
-            print("visits.ecsv not found.  Using ConsDB for coordinates.")
-        else:
-            if visit in table["visit"]:
-                print("Using visits.ecsv for coordinates")
-                row = table[table["visit"] == visit][0]
-                ra = row["ra"]
-                dec = row["dec"]
-                rsp = row["rsp"]
-                time = row["time"]
-    if ra is None:
-        print("Using ConsDB for coordinates")
-        query = f"select * from {database}.visit1 where visit_id = {visit}"
-        result = consdb.query(query)
-        if len(result) == 0:
-            raise click.ClickException(
-                f"No visit {visit} found in {database}.visit1. "
-                f"Check the visit ID and that the camera/database is correct "
-                f"(inferred camera: {camera})."
-            )
-        data = result[0]
-        ra = Angle(data["s_ra"] * u.deg)
-        dec = Angle(data["s_dec"] * u.deg)
-        rsp = Angle(data["sky_rotation"] * u.deg)
-        time = Time(data["exp_midpt_mjd"], format="mjd", scale="tai")
+    query = f"select * from {database}.visit1 where visit_id = {visit}"
+    result = consdb.query(query)
+    if len(result) == 0:
+        raise click.ClickException(
+            f"No visit {visit} found in {database}.visit1. "
+            f"Check the visit ID and that the camera/database is correct "
+            f"(inferred camera: {camera})."
+        )
+    data = result[0]
+    ra = Angle(data["s_ra"] * u.deg)
+    dec = Angle(data["s_dec"] * u.deg)
+    rsp = Angle(data["sky_rotation"] * u.deg)
+    time = Time(data["exp_midpt_mjd"], format="mjd", scale="tai")
 
     rsp = rsp + rot_offset
     slew_to(
