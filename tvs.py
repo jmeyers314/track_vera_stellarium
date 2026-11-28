@@ -197,7 +197,9 @@ class ConsDB:
             "different site (tokens are site-specific).",
         )
         payload = response.json()
-        table = Table(names=payload["columns"], data=np.array(payload["data"]))
+        # Build from rows so each column gets its own dtype; a single
+        # np.array() over mixed-type rows collapses everything to object.
+        table = Table(rows=payload["data"], names=payload["columns"])
         return table
 
 
