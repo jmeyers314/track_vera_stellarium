@@ -830,6 +830,11 @@ def slew(
         lat = extra_args[1] if len(extra_args) > 1 else lat
         rot = extra_args[2] if len(extra_args) > 2 else rot
 
+    if rtp and rsp:
+        raise click.BadParameter(
+            "only one may be given.", param_hint="--rtp/--rsp"
+        )
+
     camera = "LSSTCam" if camera == "ComCam" else camera
 
     if time is not None:
@@ -911,12 +916,24 @@ def slew(
     help="Use horizon rot (RotTelPos) instead of equatorial rot (RotSkyPos).",
 )
 @click.option(
+    "--rtp",
+    is_flag=True,
+    help="Interpret ROT as RotTelPos regardless of --horizon.",
+)
+@click.option(
+    "--rsp",
+    is_flag=True,
+    help="Interpret ROT as RotSkyPos regardless of --horizon.",
+)
+@click.option(
     "--no-follow",
     is_flag=True,
     help="Do not follow the slew with a Stellarium view change.",
 )
 @click.pass_context
-def target(ctx, name, rot, time, timeformat, camera, horizon, no_follow):
+def target(
+    ctx, name, rot, time, timeformat, camera, horizon, rtp, rsp, no_follow
+):
     """Slew to target by name.
 
     NAME is the name of the target (e.g., 'M20' or 'Trifid Nebula').
@@ -952,6 +969,13 @@ def target(ctx, name, rot, time, timeformat, camera, horizon, no_follow):
         name = extra_args[0] if len(extra_args) > 0 else name
         rot = extra_args[1] if len(extra_args) > 1 else rot
 
+    if rtp and rsp:
+        raise click.BadParameter(
+            "only one may be given.", param_hint="--rtp/--rsp"
+        )
+
+    camera = "LSSTCam" if camera == "ComCam" else camera
+
     if time is not None:
         t = Time(time, format=timeformat)
         set_stellarium_time(api_url, t)
@@ -962,23 +986,30 @@ def target(ctx, name, rot, time, timeformat, camera, horizon, no_follow):
     ra = Angle(coord.icrs.ra)
     dec = Angle(coord.icrs.dec)
 
+    set_camera(api_url, camera)
     data = get_stellarium_attributes(api_url)
     if horizon:
         time = data["time"]
-        coord = SkyCoord(ra=ra, dec=dec, frame=ICRS)
         q = parallactic_angle(coord, time)
         if rot is None:  # Keep current rtp
-            rtp = data["rtp"]
+            rotTelPos = data["rtp"]
         else:
-            rtp = parse_angle(rot)
-        rsp = q - rtp - 90 * u.deg
+            if rsp:
+                rotTelPos = q - parse_angle(rot) - 90 * u.deg
+            else:
+                rotTelPos = parse_angle(rot)
+        rotSkyPos = q - rotTelPos - 90 * u.deg
     else:
         if rot is None:  # Keep current rsp
-            rsp = data["rsp"]
+            rotSkyPos = data["rsp"]
         else:
-            rsp = parse_angle(rot)
+            if rtp:
+                q = parallactic_angle(coord, data["time"])
+                rotSkyPos = q - parse_angle(rot) - 90 * u.deg
+            else:
+                rotSkyPos = parse_angle(rot)
 
-    slew_to(api_url, "LSSTCam" if camera == "ComCam" else camera, ra, dec, rsp)
+    slew_to(api_url, camera, ra, dec, rotSkyPos)
     if not no_follow:
         set_view_to_camera(api_url)
     print_state(api_url)
