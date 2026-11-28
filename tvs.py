@@ -946,8 +946,6 @@ def target(ctx, name, rot, time, timeformat, camera, horizon, no_follow):
 
         python tvs.py target M20 --time 60408.0 --timeformat mjd
     """
-    from astroquery.simbad import Simbad
-
     api_url = ctx.obj["URL"]
     extra_args = ctx.args
     if extra_args:
@@ -958,13 +956,11 @@ def target(ctx, name, rot, time, timeformat, camera, horizon, no_follow):
         t = Time(time, format=timeformat)
         set_stellarium_time(api_url, t)
 
-    simbad = Simbad()
-    simbad.add_votable_fields("ra", "dec")
-    result = simbad.query_object(name)
-    if result is None:
-        raise ValueError(f"Object {name} not found in Simbad.")
-    ra = Angle(result["ra"].data[0] * u.deg)
-    dec = Angle(result["dec"].data[0] * u.deg)
+    # Sesame resolves against SIMBAD, NED and VizieR, and astropy tries
+    # several mirrors, so this survives an outage at any one of them.
+    coord = SkyCoord.from_name(name)
+    ra = Angle(coord.icrs.ra)
+    dec = Angle(coord.icrs.dec)
 
     data = get_stellarium_attributes(api_url)
     if horizon:

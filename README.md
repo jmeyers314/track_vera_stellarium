@@ -27,7 +27,7 @@ The Mosaic Camera plugin is also controllable over an http connection, which is 
 
 Note that for these functions to work optimally, you should set your Stellarium location to Cerro Pachón (Use F6).
 
-All functions require `click`, `astropy`, `numpy`, and `requests`.  Additionally, you'll need `astroquery` to slew to a target by name.  Both the Rubin Consolidated Database and the Rubin Engineering Facilities Database are accessed through their REST APIs directly, so no LSST Science Pipelines packages are required; tvs.py imports nothing from `lsst.*` and behaves the same whether or not you have the Science Pipelines environment set up.
+All functions require `click`, `astropy`, `numpy`, and `requests`.  Both the Rubin Consolidated Database and the Rubin Engineering Facilities Database are accessed through their REST APIs directly, so no LSST Science Pipelines packages are required; tvs.py imports nothing from `lsst.*` and behaves the same whether or not you have the Science Pipelines environment set up.
 
 There's no installation.  The script is self-contained.  You can either call it with python a la `python tvs.py ...` or add your own [shebang](https://en.wikipedia.org/wiki/Shebang_(Unix)) to the beginning and just use `tvs.py ...`.
 
@@ -80,7 +80,7 @@ To also set the time inside of Stellarium, you can use
 
 python tvs.py target
 --------------------
-Pretty much the same as slew, but instead of providing spherical coords, provide a name to lookup via `astroquery`.  You can still set the rotator parameter as in `slew`.  Some examples:
+Pretty much the same as slew, but instead of providing spherical coords, provide a name to look up with the Sesame name resolver (which queries SIMBAD, NED, and VizieR).  You can still set the rotator parameter as in `slew`.  Some examples:
 
 Keep current RotSkyPos
 
